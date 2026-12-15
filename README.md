@@ -6,8 +6,8 @@ The same meters as the Muse Director, for every workflow.
 - **Hover** a meter for exact numbers (GB, GPU name, power).
 - **Click VRAM** while nothing is running to free VRAM (unloads the models; they load again on the next run).
 - **White mark** = the peak of the current or last run.
-- **+ button** = Pinned (RAM ComfyUI keeps pinned for fast model loading, normal) and Shared (spill: system RAM the GPU
-  borrows when VRAM runs short, slower). Windows only.
+- **Pinned** (after Temp) = RAM ComfyUI keeps pinned for fast model loading, normal. **Shared** = spill: system RAM the
+  GPU borrows when VRAM runs short, slower. Both Windows only.
 - Red when VRAM is over 95% or the GPU is over 83 °C.
 
 ## Install

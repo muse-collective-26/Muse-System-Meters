@@ -37,7 +37,7 @@ function injectStyle() {
   .muse-sm-more {position:absolute;top:calc(100% + 4px);right:0;z-index:60;display:flex;gap:4px;padding:5px;border-radius:8px;
     background:#14151a;border:1px solid rgba(255,255,255,.14);box-shadow:0 6px 18px rgba(0,0,0,.45);}
   .muse-sm-more[hidden] {display:none;}
-  .muse-sm-more .muse-sm-m {width:96px;}
+  .muse-sm-more .muse-sm-m, .muse-sm-m.muse-sm-wide {width:96px;}
   .muse-sm-m {position:relative;width:74px;height:28px;box-sizing:border-box;border-radius:6px;overflow:hidden;
     background:rgba(8,10,20,.55);border:1px solid rgba(255,255,255,.12);font-family:ui-monospace,Consolas,monospace;cursor:default;user-select:none;}
   .muse-sm-m[hidden] {display:none;}
@@ -70,18 +70,7 @@ function buildSysMeters({ api, prefix, onPeak, onReport }) {
   root.className = "muse-sm";
   root.hidden = true;   // shown after the first good reading (an older install without the route stays hidden)
   const meters = {};
-  // [2026-12-09] one row + a + / - button; Pinned and Shared live in the drop-down (open / closed is remembered)
-  const more = document.createElement("span"); more.className = "muse-sm-more";
-  const tg = document.createElement("button"); tg.type = "button"; tg.className = "muse-sm-tg";
-  const OPEN_KEY = "muse_sysmon_more_open";
-  const setOpen = (on) => {
-    more.hidden = !on; tg.toggleAttribute("data-open", on); tg.textContent = on ? "−" : "+";
-    tg.title = on ? "Hide Pinned and Shared" : "Show Pinned and Shared";
-    try { localStorage.setItem(OPEN_KEY, on ? "1" : "0"); } catch { /* private mode */ }
-  };
-  let startOpen = false; try { startOpen = localStorage.getItem(OPEN_KEY) === "1"; } catch { /* */ }
-  setOpen(startOpen);
-  tg.addEventListener("click", () => setOpen(more.hidden));
+  // [2026-12-15] Andy: room on ComfyUI's top bar - all seven meters in one row, Pinned + Shared after Temp, no + button
   for (const [key, label, colour] of METERS) {
     const m = document.createElement("span");
     m.className = "muse-sm-m";
@@ -91,10 +80,10 @@ function buildSysMeters({ api, prefix, onPeak, onReport }) {
     const val = document.createElement("span"); val.className = "muse-sm-val"; val.textContent = "–";
     const lab = document.createElement("span"); lab.className = "muse-sm-lab"; lab.textContent = label;
     m.append(fill, peak, val, lab);
-    (key === "pinned" || key === "shared" ? more : root).append(m);
+    if (key === "pinned" || key === "shared") m.classList.add("muse-sm-wide");
+    root.append(m);
     meters[key] = { m, fill, peak, val, lab };
   }
-  root.append(tg, more);   // after Temp
   for (const ev of ["pointerdown", "mousedown", "click", "dblclick"]) root.addEventListener(ev, (e) => e.stopPropagation());
 
   let last = null, running = false, timer = null, busy = false;
@@ -181,8 +170,6 @@ Task Manager "Shared GPU memory" ${gb(d.shared_used)} GB = pinned ${gb(d.pinned_
       meters[key].peak.style.display = v != null ? "block" : "none";
       if (v != null) meters[key].peak.style.left = Math.min(100, v) + "%";
     }
-    tg.hidden = meters.pinned.m.hidden && meters.shared.m.hidden;   // [2026-12-09] nothing to show (not Windows / no readings)
-    more.hidden = tg.hidden || !tg.hasAttribute("data-open");
     root.toggleAttribute("data-running", running);
     root.hidden = false;
   }

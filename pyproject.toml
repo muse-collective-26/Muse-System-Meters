@@ -1,0 +1,9 @@
+[project]
+name = "muse-system-meters"
+description = "Muse System Meters: CPU, RAM, GPU, VRAM and temperature meters on ComfyUI's top bar."
+version = "1.0.0"
+dependencies = ["nvidia-ml-py"]
+
+[tool.comfy]
+PublisherId = "musecollective"
+DisplayName = "Muse System Meters"

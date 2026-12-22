@@ -1,13 +1,3 @@
-"""[2026-12-15] Muse System Meters (Andy): CPU / RAM / GPU / VRAM / Temp (+ Pinned and Shared) for ComfyUI's top bar.
-Same readings as the Muse Director's meters (muse_sysmon.py), without the Director's run reports.
-CPU + RAM from psutil (ComfyUI ships it); GPU %, VRAM, temperature and power from NVIDIA's nvidia-ml-py; shared GPU
-memory (Windows only) from Windows' own GPU counters; pinned RAM from ComfyUI. Anything that can't be read is hidden.
-
-Routes:
-  GET  /muse_meters/sysmon            current readings + this run's peaks
-  POST /muse_meters/sysmon/run_start  a workflow started: reset the peaks, sample every second (max 4 h)
-  POST /muse_meters/sysmon/run_end    the workflow finished: stop sampling, return the peaks
-"""
 import logging
 import os
 import threading
@@ -29,14 +19,13 @@ _MAX_RUN_S = 4 * 3600
 
 
 def _load_nvml():
-    """Import + init NVML once; returns the module or None."""
     global _nvml, _nvml_tried, _handle
     if _nvml_tried:
         return _nvml
     _nvml_tried = True
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")   # the old "pynvml" shim warns on import
+            warnings.simplefilter("ignore")
             import pynvml
         pynvml.nvmlInit()
         _handle = _pick_handle(pynvml)
@@ -57,7 +46,6 @@ def _torch_index():
 
 
 def _pick_handle(pynvml):
-    """The NVML handle for the GPU ComfyUI runs on (matched by PCI bus, so CUDA_VISIBLE_DEVICES can't confuse it)."""
     index = _torch_index()
     if index is None:
         return None
@@ -89,14 +77,10 @@ def _torch_vram():
         return None
 
 
-# [2026-12-05] Rob: shared GPU memory (Windows). NVML can't see it; Windows' own GPU counters can (the numbers Task
-# Manager shows). DXGI gives the adapter's LUID + its shared limit, PDH reads "GPU Adapter Memory(<luid>)\Shared
-# Usage". ctypes only, nothing to install. Not Windows (Linux / RunPod) = None, and the meter hides itself.
 _shared = {"tried": False, "query": None, "counter": None, "total": None, "lock": threading.Lock()}
 
 
 def _dxgi_adapter(gpu_name):
-    """(luid_high, luid_low, shared_total) of the NVIDIA adapter whose name matches the CUDA GPU, else None."""
     import ctypes
     from ctypes import wintypes
 
@@ -120,7 +104,7 @@ def _dxgi_adapter(gpu_name):
 
     found, wanted = [], (gpu_name or "").strip().lower()
     try:
-        enum = method(factory, 12, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p))   # IDXGIFactory1::EnumAdapters1
+        enum = method(factory, 12, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p))
         i = 0
         while i < 16:
             adapter = ctypes.c_void_p()
@@ -132,7 +116,7 @@ def _dxgi_adapter(gpu_name):
                     found.append((desc.Description.strip().lower(), desc.LuidHigh & 0xFFFFFFFF, desc.LuidLow,
                                   int(desc.SharedSystemMemory)))
             finally:
-                method(adapter, 2)(adapter)   # Release
+                method(adapter, 2)(adapter)
             i += 1
     finally:
         method(factory, 2)(factory)
@@ -143,7 +127,6 @@ def _dxgi_adapter(gpu_name):
 
 
 def _shared_gpu():
-    """(shared_used, shared_total) in bytes on Windows, else None. Opens the counter once, then ~1 ms a reading."""
     if os.name != "nt":
         return None
     import ctypes
@@ -183,7 +166,7 @@ def _shared_gpu():
             pdh, value = s["pdh"], VALUE()
             if pdh.PdhCollectQueryData(s["query"]) != 0:
                 return None
-            if pdh.PdhGetFormattedCounterValue(s["counter"], 0x00000400, None, ctypes.byref(value)) != 0:   # PDH_FMT_LARGE
+            if pdh.PdhGetFormattedCounterValue(s["counter"], 0x00000400, None, ctypes.byref(value)) != 0:
                 return None
             return int(value.large), s["total"]
         except Exception:
@@ -191,10 +174,6 @@ def _shared_gpu():
 
 
 def _pinned():
-    """[2026-12-06] Andy: (pinned_used, pinned_cap) in bytes - the RAM ComfyUI has pinned for fast model loading.
-    Windows counts pinned RAM as "Shared GPU memory", so Task Manager's shared figure is mostly this, not spill.
-    The cap is ComfyUI's (40% of RAM on Windows) or the one set in the Unified / Muse Model Loader. None = pinning off
-    or not readable."""
     try:
         import comfy.model_management as mm
         cap = getattr(mm, "MAX_PINNED_MEMORY", -1) or -1
@@ -206,7 +185,6 @@ def _pinned():
 
 
 def read():
-    """One reading. Every field may be None when it can't be read on this machine."""
     out = {"cpu": None, "ram_used": None, "ram_total": None, "ram": None,
            "gpu": None, "vram_used": None, "vram_total": None, "vram": None,
            "temp": None, "power": None, "power_limit": None, "gpu_name": None, "nvml": False,
@@ -248,11 +226,11 @@ def read():
             out["gpu_name"] = out["gpu_name"] or tv["name"]
     if out["vram_total"]:
         out["vram"] = round(100.0 * out["vram_used"] / out["vram_total"], 1)
-    sh = _shared_gpu()   # [2026-12-05] Rob
+    sh = _shared_gpu()
     if sh and sh[1]:
         out["shared_used"], out["shared_total"] = sh
         out["shared"] = round(100.0 * sh[0] / sh[1], 1)
-    pn = _pinned()   # [2026-12-06] Andy: split Task Manager's shared figure into pinned (normal) + spill (slow)
+    pn = _pinned()
     if pn:
         out["pinned_used"], out["pinned_cap"] = pn
         out["pinned"] = round(100.0 * pn[0] / pn[1], 1)
@@ -267,7 +245,7 @@ def _note_peaks(r):
         if not _peaks:
             return
         for key in ("cpu", "ram", "ram_used", "gpu", "vram", "vram_used", "temp", "power", "shared", "shared_used",
-                    "pinned", "pinned_used", "spill"):   # [2026-12-06] pinned + spill
+                    "pinned", "pinned_used", "spill"):
             value = r.get(key)
             if value is not None and (_peaks.get(key) is None or value > _peaks[key]):
                 _peaks[key] = value
@@ -296,7 +274,7 @@ def run_start():
     def loop():
         while not stop.is_set() and time.time() < _sampler["until"]:
             try:
-                read()   # read() notes the peaks
+                read()
             except Exception:
                 pass
             stop.wait(1.0)

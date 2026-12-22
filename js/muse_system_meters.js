@@ -1,7 +1,3 @@
-// [2026-12-15] Andy: Muse System Meters - the Muse Director's CPU / RAM / GPU / VRAM / Temp meters (Pinned + Shared
-// behind the + button) on ComfyUI's own top bar, where Crystools puts its monitor. Readings come from
-// muse_system_meters.py. The meter code below is the Director's (js/muse_sysmon.js, 2026-12-09 one-row version) without
-// the run reports; the peak marks follow every workflow run (ComfyUI's own execution events).
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
@@ -16,7 +12,7 @@ const METERS = [
 ];
 const POLL_MS = 1500;
 const VRAM_WARN = 95, TEMP_WARN = 83, RAM_WARN = 95;
-const SHARED_SPILL = 1024 ** 3;   // [2026-12-05] 1 GB more shared GPU memory than when the run started
+const SHARED_SPILL = 1024 ** 3;
 
 const gb = (bytes) => (bytes == null ? "?" : (bytes / 1024 ** 3).toFixed(1));
 
@@ -25,8 +21,6 @@ function injectStyle() {
   const style = document.createElement("style");
   style.id = "muse-sysmon-style";
   style.textContent = `
-  /* [2026-12-09] Andy: back to ONE row of the original five (CPU / RAM / GPU / VRAM / Temp, original size - they fitted);
-     Pinned + Shared sit behind a + / - button and drop down under the meters, so they never push the chips to 2 rows */
   .muse-sm {display:inline-flex;align-items:center;gap:4px;flex:none;margin-right:6px;position:relative;}
   .muse-sm[hidden] {display:none;}
   .muse-sm-tg {width:22px;height:28px;box-sizing:border-box;border-radius:6px;border:1px solid rgba(255,255,255,.18);background:rgba(8,10,20,.55);
@@ -60,17 +54,12 @@ function injectStyle() {
   document.head.append(style);
 }
 
-/**
- * buildSysMeters({ api, prefix }) -> { el, runStart(), runEnd(), peakText(), supportPeaks(), isRunning() }
- * prefix is the package's route prefix ("/muse_d21_v21" or "/muse_director_v21").
- */
 function buildSysMeters({ api, prefix, onPeak, onReport }) {
   injectStyle();
   const root = document.createElement("span");
   root.className = "muse-sm";
-  root.hidden = true;   // shown after the first good reading (an older install without the route stays hidden)
+  root.hidden = true;
   const meters = {};
-  // [2026-12-15] Andy: room on ComfyUI's top bar - all seven meters in one row, Pinned + Shared after Temp, no + button
   for (const [key, label, colour] of METERS) {
     const m = document.createElement("span");
     m.className = "muse-sm-m";
@@ -87,9 +76,8 @@ function buildSysMeters({ api, prefix, onPeak, onReport }) {
   for (const ev of ["pointerdown", "mousedown", "click", "dblclick"]) root.addEventListener(ev, (e) => e.stopPropagation());
 
   let last = null, running = false, timer = null, busy = false;
-  let lastPeak = null;   // peaks of the last finished run
+  let lastPeak = null;
 
-  // the bar it sits in must be showing (root itself starts hidden until the first reading)
   const onScreen = () => root.isConnected && document.visibilityState === "visible" && (root.parentElement || root).getClientRects().length > 0;
 
   function flash(key, text) {
@@ -100,7 +88,6 @@ function buildSysMeters({ api, prefix, onPeak, onReport }) {
     m._flashT = setTimeout(() => { delete m.dataset.flash; }, 2500);
   }
 
-  // 4. click VRAM = free it, only when nothing is queued or running
   meters.vram.m.addEventListener("click", async () => {
     if (running) { flash("vram", "busy"); return; }
     try {
@@ -136,7 +123,6 @@ function buildSysMeters({ api, prefix, onPeak, onReport }) {
       (pk.vram_used != null ? `\nPeak ${running ? "this run" : "last run"}: ${gb(pk.vram_used)} GB (white mark)` : "") + freeHint,
       d.vram >= VRAM_WARN);
     meters.vram.m.toggleAttribute("data-click", !running);
-    // [2026-12-06] Andy: Pinned = ComfyUI's pinned RAM (normal, shown against its cap)
     const runWord = running ? "this run" : "last run";
     set("pinned", d.pinned_used != null && d.pinned_cap ? d.pinned : null, gb(d.pinned_used),
       `Pinned RAM ${gb(d.pinned_used)} / ${gb(d.pinned_cap)} GB
@@ -144,7 +130,6 @@ System RAM ComfyUI keeps pinned so models move to the GPU quickly. This is norma
 Task Manager counts it as "Shared GPU memory".
 The limit is ComfyUI's (40% of RAM on Windows) or the pinned memory setting in the Unified / Muse Model Loader.` +
       (pk.pinned_used != null ? `\nPeak ${runWord}: ${gb(pk.pinned_used)} GB (white mark)` : ""));
-    // [2026-12-05] Rob / [2026-12-06] Andy: Shared = spill only (Task Manager's shared figure minus pinned RAM)
     const hasPin = d.pinned_used != null;
     const spillNow = d.spill != null ? d.spill : d.shared_used;
     const spillStart = hasPin ? pk.spill_start : pk.shared_start;
@@ -164,7 +149,6 @@ Task Manager "Shared GPU memory" ${gb(d.shared_used)} GB = pinned ${gb(d.pinned_
     set("temp", d.temp, `${Math.round(d.temp)}°C`,
       `GPU temperature ${Math.round(d.temp)}°C` + (pk.temp != null ? `\nPeak this run: ${Math.round(pk.temp)}°C` : "") +
       `\nRed from ${TEMP_WARN}°C`, d.temp >= TEMP_WARN);
-    // 1. peak marks (VRAM + RAM)
     const spillPct = d.shared_total && spillPk != null ? 100 * spillPk / d.shared_total : null;
     for (const [key, v] of [["vram", pk.vram], ["ram", pk.ram], ["pinned", pk.pinned], ["shared", spillPct]]) {
       meters[key].peak.style.display = v != null ? "block" : "none";
@@ -175,30 +159,28 @@ Task Manager "Shared GPU memory" ${gb(d.shared_used)} GB = pinned ${gb(d.pinned_
   }
 
   async function poll() {
-    if (busy || !onScreen()) return;   // off screen = no requests at all
+    if (busy || !onScreen()) return;
     busy = true;
     try {
       const res = await api.fetchApi(prefix + "/sysmon");
-      if (!res.ok) return;   // route missing (restart needed) - stay hidden
+      if (!res.ok) return;
       last = await res.json();
       paint(last);
-    } catch { /* server busy or gone - try again next tick */ }
+    } catch {   }
     finally { busy = false; }
   }
 
-  timer = setInterval(poll, POLL_MS);   // cheap when hidden: poll() returns before any request
+  timer = setInterval(poll, POLL_MS);
   setTimeout(poll, 300);
 
   return {
     el: root,
     isRunning: () => running,
-    // [2026-12-04] a rebuilt panel joining a run that's already going (no reset of the peaks)
     markRunning(on) { running = !!on; poll(); },
-    // [2026-12-05] info = { project_id, project, settings } for the run report
     async runStart(info) {
       running = true; lastPeak = null;
       try { await api.fetchApi(prefix + "/sysmon/run_start", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ info: info || {} }) }); } catch { /* older install */ }
+        body: JSON.stringify({ info: info || {} }) }); } catch {   }
       poll();
     },
     async runEnd(status, error) {
@@ -210,33 +192,31 @@ Task Manager "Shared GPU memory" ${gb(d.shared_used)} GB = pinned ${gb(d.pinned_
       } catch { lastPeak = null; }
       poll();
       onPeak?.(this.peakText());
-      onReport?.(lastPeak?.report || null);   // [2026-12-05]
+      onReport?.(lastPeak?.report || null);
       return lastPeak;
     },
-    // "peak 21.8 GB" for the timer box; "" when there's nothing to show
     peakText() {
       return lastPeak && lastPeak.vram_used != null ? `peak ${gb(lastPeak.vram_used)} GB` : "";
     },
-    // 5. for the Support log summary (reads the server, so it works even if the run ended a moment ago)
     async supportPeaks() {
       let pk = lastPeak, now = last;
       try {
         const res = await api.fetchApi(prefix + "/sysmon");
         if (res.ok) { now = await res.json(); pk = now.peak && Object.keys(now.peak).length ? now.peak : pk; }
-      } catch { /* use what we have */ }
+      } catch {   }
       if (!now && !pk) return null;
       const out = {};
       if (now?.gpu_name) out["GPU"] = `${now.gpu_name}, ${gb(now.vram_total)} GB VRAM`;
       if (now?.ram_total) out["System RAM"] = `${gb(now.ram_total)} GB`;
       if (pk && pk.vram_used != null) out["Peak VRAM (last run)"] = `${gb(pk.vram_used)} GB (${Math.round(pk.vram)}%)`;
       if (pk && pk.ram_used != null) out["Peak RAM (last run)"] = `${gb(pk.ram_used)} GB (${Math.round(pk.ram)}%)`;
-      if (pk && pk.pinned_used != null) out["Peak pinned RAM (last run, normal)"] =   // [2026-12-06]
+      if (pk && pk.pinned_used != null) out["Peak pinned RAM (last run, normal)"] =
         `${gb(pk.pinned_used)} GB` + (pk.pinned_cap ? ` of ${gb(pk.pinned_cap)} GB allowed` : "");
       if (pk && pk.spill != null) out["Peak spill into system RAM (last run)"] =
         `${gb(pk.spill)} GB` + (pk.spill_start != null ? ` (${gb(pk.spill_start)} GB at the start)` : "");
       if (pk && pk.shared_used != null) out["Peak shared GPU memory, Task Manager (last run)"] =
         `${gb(pk.shared_used)} GB` + (pk.pinned_used != null ? " (pinned + spill)" : "") +
-        (pk.shared_start != null ? ` (${gb(pk.shared_start)} GB at the start)` : "");   // [2026-12-05]
+        (pk.shared_start != null ? ` (${gb(pk.shared_start)} GB at the start)` : "");
       if (pk && pk.temp != null) out["Peak GPU temp (last run)"] = `${Math.round(pk.temp)}°C`;
       if (pk && pk.power != null) out["Peak GPU power (last run)"] = `${Math.round(pk.power)} W`;
       if (now && !now.nvml) out["GPU readings"] = "nvidia-ml-py not installed (VRAM from torch only)";
@@ -246,14 +226,11 @@ Task Manager "Shared GPU memory" ${gb(d.shared_used)} GB = pinned ${gb(d.pinned_
 }
 
 
-// ---- [2026-12-15] top bar + run tracking ----------------------------------------------------------------------------
 app.registerExtension({
   name: "MuseCollective.SystemMeters",
   async setup() {
     const meters = buildSysMeters({ api, prefix: "/muse_meters" });
     meters.el.classList.add("muse-sm-topbar");
-    // same spot as Crystools: in the top bar just before the Manager buttons (or before ComfyUI's settings
-    // buttons when there's no Manager). Manager may add its buttons after us, so keep checking for 15 s.
     const managerGroup = (bar) => [...bar.children].find((c) => c !== meters.el && c.classList.contains("comfyui-button-group")
       && /\bManager\b/.test(c.textContent || ""));
     const place = () => {
@@ -267,7 +244,6 @@ app.registerExtension({
     let tries = 0;
     place();
     const t = setInterval(() => { if (place() || ++tries > 60) clearInterval(t); }, 250);
-    // peaks per run, for any workflow
     api.addEventListener("execution_start", () => { if (!meters.isRunning()) meters.runStart(); });
     const end = () => { if (meters.isRunning()) meters.runEnd(); };
     for (const ev of ["execution_success", "execution_error", "execution_interrupted"]) api.addEventListener(ev, end);

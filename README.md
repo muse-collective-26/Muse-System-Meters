@@ -9,6 +9,8 @@ The same meters as the Muse Director, for every workflow.
 - **Pinned** (after Temp) = RAM ComfyUI keeps pinned for fast model loading, normal. **Shared** = spill: system RAM the
   GPU borrows when VRAM runs short, slower. Both Windows only.
 - Red when VRAM is over 95% or the GPU is over 83 °C.
+- **Render clock** (after the meters) = how long the current render has been going, for every render ComfyUI runs, whichever
+  tab or program queued it. When it ends, it keeps the final time with done / failed / stopped and the peak VRAM.
 
 ## Install
 

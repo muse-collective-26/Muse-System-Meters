@@ -6,7 +6,7 @@ import warnings
 
 try:
     import psutil
-except Exception:  # pragma: no cover - ComfyUI ships psutil
+except Exception:
     psutil = None
 
 _nvml = None
@@ -303,7 +303,63 @@ def run_end():
     return peaks()
 
 
-def register(routes, web, prefix="/muse_meters"):
+_clock = {"state": "ready", "prompt_id": None, "start": None, "elapsed": 0.0}
+_clock_lock = threading.Lock()
+
+
+def _clock_finish(queue):
+    state, elapsed = "done", time.time() - _clock["start"]
+    try:
+        with queue.mutex:
+            status = (queue.history.get(_clock["prompt_id"]) or {}).get("status") or {}
+            messages = list(status.get("messages") or [])
+        at = {}
+        for name, data in messages:
+            at.setdefault(name, (data or {}).get("timestamp"))
+        if "execution_interrupted" in at:
+            state = "stopped"
+        elif "execution_error" in at or status.get("status_str") == "error":
+            state = "failed"
+        end = at.get("execution_success") or at.get("execution_error") or at.get("execution_interrupted")
+        if end and at.get("execution_start"):
+            elapsed = (end - at["execution_start"]) / 1000.0
+    except Exception:
+        pass
+    _clock.update({"state": state, "elapsed": max(0.0, elapsed)})
+
+
+def clock(queue):
+    with _clock_lock:
+        with queue.mutex:
+            running = [item[1] for item in queue.currently_running.values()]
+        if _clock["state"] == "running" and _clock["prompt_id"] not in running:
+            _clock_finish(queue)
+        if _clock["state"] != "running" and running:
+            _clock.update({"state": "running", "prompt_id": running[0], "start": time.time()})
+        if _clock["state"] == "running":
+            _clock["elapsed"] = max(0.0, time.time() - _clock["start"])
+        return {key: _clock[key] for key in ("state", "prompt_id", "elapsed")}
+
+
+def start_clock(server):
+    def loop():
+        while True:
+            try:
+                clock(server.prompt_queue)
+            except Exception:
+                pass
+            time.sleep(0.5)
+    threading.Thread(target=loop, name="muse-render-clock", daemon=True).start()
+
+
+def register(routes, web, prefix="/muse_meters", server=None):
+    if server is not None:
+        start_clock(server)
+
+        @routes.get(prefix + "/clock")
+        async def _clock_now(request):
+            return web.json_response(clock(server.prompt_queue))
+
     @routes.get(prefix + "/sysmon")
     async def _sysmon(request):
         data = read()

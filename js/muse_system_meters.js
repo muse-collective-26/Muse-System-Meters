@@ -50,6 +50,16 @@ function injectStyle() {
   .muse-sm-m[data-click] {cursor:pointer;}
   .muse-sm-m[data-click]:hover {border-color:rgba(232,121,249,.8);}
   .muse-sm-m[data-flash] .muse-sm-lab::after {content:" · " attr(data-flash);color:#fde68a;}
+  .muse-sm-clock {display:inline-flex;align-items:center;gap:8px;flex:none;height:28px;box-sizing:border-box;margin-left:4px;padding:0 10px;
+    white-space:nowrap;background:rgba(8,10,20,.55);border:1.5px solid rgba(255,255,255,.18);border-radius:8px;cursor:default;user-select:none;}
+  .muse-sm-clock b {font:700 20px/1.1 ui-monospace,Consolas,monospace;color:#7dd3fc;letter-spacing:.02em;}
+  .muse-sm-clock small {font:600 11px ui-monospace,monospace;color:#8f9bb5;}
+  .muse-sm-clock small::before {content:"● ";}
+  .muse-sm-clock[data-state=running] {border-color:#22c55e;} .muse-sm-clock[data-state=running] small {color:#4ade80;}
+  .muse-sm-clock[data-state=done] small {color:#7dd3fc;}
+  .muse-sm-clock[data-state=failed] small, .muse-sm-clock[data-state=stopped] small {color:#f87171;}
+  @media (max-width:1720px) {.muse-sm-clock .muse-sm-cpk {display:none;}}
+  @media (max-width:1650px) {.muse-sm-clock .muse-sm-cword {display:none;}}
   `;
   document.head.append(style);
 }
@@ -226,11 +236,68 @@ Task Manager "Shared GPU memory" ${gb(d.shared_used)} GB = pinned ${gb(d.pinned_
 }
 
 
+const fmtElapsed = (s) => {
+  const t = Math.max(0, Math.floor(s));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return `${h ? `${h}:${String(m).padStart(2, "0")}` : String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+};
+
+function buildClock(meters) {
+  const box = document.createElement("span"); box.className = "muse-sm-clock"; box.dataset.state = "ready"; box.hidden = true;
+  const time = document.createElement("b"), label = document.createElement("small");
+  const word = document.createElement("span"), pk = document.createElement("span");
+  word.className = "muse-sm-cword"; pk.className = "muse-sm-cpk";
+  label.append(word, pk);
+  box.append(time, label);
+  box.style.display = "none";
+  let state = "ready", promptId = null, zero = 0, elapsed = 0, asking = false, again = false;
+
+  const draw = () => {
+    if (state === "running") elapsed = (performance.now() - zero) / 1000;
+    time.textContent = fmtElapsed(elapsed);
+    const peak = state !== "running" && state !== "ready" ? meters.peakText() : "";
+    word.textContent = state;
+    pk.textContent = peak ? " · " + peak : "";
+    box.dataset.state = state;
+    box.title = state === "ready" ? "Render clock: starts by itself with the next render"
+      : state === "running" ? "This render has been going for " + fmtElapsed(elapsed)
+      : `Last render: ${state} after ${fmtElapsed(elapsed)}` + (peak ? `, ${peak} of VRAM` : "");
+  };
+
+  async function ask() {
+    if (asking) { again = true; return; }
+    asking = true;
+    try {
+      const res = await api.fetchApi("/muse_meters/clock");
+      if (!res.ok) return;
+      const d = await res.json();
+      const fresh = d.state === "running" && (state !== "running" || d.prompt_id !== promptId);
+      const over = state === "running" && d.state !== "running";
+      state = d.state; promptId = d.prompt_id; elapsed = d.elapsed; zero = performance.now() - d.elapsed * 1000;
+      box.hidden = false; box.style.display = "";
+      draw();
+      if (fresh && !meters.isRunning()) { if (d.elapsed < 3) meters.runStart(); else meters.markRunning(true); }
+      if (over) { if (meters.isRunning()) await meters.runEnd(); draw(); }
+    } catch {   }
+    finally { asking = false; if (again) { again = false; ask(); } }
+  }
+
+  setInterval(() => { if (state === "running") draw(); }, 250);
+  setInterval(() => { if (document.visibilityState === "visible") ask(); }, 5000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") ask(); });
+  for (const ev of ["status", "reconnected", "execution_start", "execution_success", "execution_error", "execution_interrupted"]) api.addEventListener(ev, ask);
+  ask();
+  return { el: box, draw };
+}
+
+
 app.registerExtension({
   name: "MuseCollective.SystemMeters",
   async setup() {
     const meters = buildSysMeters({ api, prefix: "/muse_meters" });
     meters.el.classList.add("muse-sm-topbar");
+    const clock = buildClock(meters);
+    meters.el.append(clock.el);
     const managerGroup = (bar) => [...bar.children].find((c) => c !== meters.el && c.classList.contains("comfyui-button-group")
       && /\bManager\b/.test(c.textContent || ""));
     const place = () => {
@@ -245,7 +312,7 @@ app.registerExtension({
     place();
     const t = setInterval(() => { if (place() || ++tries > 60) clearInterval(t); }, 250);
     api.addEventListener("execution_start", () => { if (!meters.isRunning()) meters.runStart(); });
-    const end = () => { if (meters.isRunning()) meters.runEnd(); };
+    const end = async () => { if (meters.isRunning()) { await meters.runEnd(); clock.draw(); } };
     for (const ev of ["execution_success", "execution_error", "execution_interrupted"]) api.addEventListener(ev, end);
     api.addEventListener("executing", (e) => { if (e?.detail == null) end(); });
   },
